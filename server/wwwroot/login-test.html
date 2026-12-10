@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Longan — ทดสอบเข้าสู่ระบบ</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #f3f6f2; color: #243329; font-family: system-ui, sans-serif; }
+    main { width: min(100%, 420px); padding: 30px; background: #fff; border: 1px solid #dce6dc; border-radius: 18px; box-shadow: 0 12px 36px #20302012; }
+    h1 { margin: 0 0 8px; font-size: 25px; }
+    .muted { color: #68776c; font-size: 14px; line-height: 1.6; }
+    label { display: block; margin: 18px 0 7px; font-size: 14px; font-weight: 600; }
+    input { width: 100%; padding: 12px; border: 1px solid #cbd7cc; border-radius: 9px; font: inherit; }
+    button { width: 100%; margin-top: 20px; padding: 12px; border: 0; border-radius: 9px; background: #315d3d; color: white; font: inherit; font-weight: 650; cursor: pointer; }
+    button.secondary { margin-top: 10px; background: #e8efe8; color: #294632; }
+    button:disabled { opacity: .6; cursor: wait; }
+    #message { min-height: 24px; margin-top: 16px; font-size: 14px; white-space: pre-wrap; }
+    .ok { color: #23713a; } .error { color: #b42318; }
+    #account { display: none; margin-top: 18px; padding: 14px; background: #f3f7f2; border-radius: 10px; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Longan Work System</h1>
+    <p class="muted">หน้าทดลองเข้าสู่ระบบเท่านั้น ยังไม่ใช่หน้าทำงานจริงของ Longan</p>
+    <form id="loginForm">
+      <label for="username">ชื่อบัญชี</label>
+      <input id="username" name="username" autocomplete="username" required>
+      <label for="password">รหัสผ่าน</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button id="loginButton" type="submit">เข้าสู่ระบบ</button>
+    </form>
+    <section id="account">
+      <strong>เข้าสู่ระบบแล้ว</strong>
+      <p id="accountInfo" class="muted"></p>
+      <button id="logoutButton" class="secondary" type="button">ออกจากระบบ</button>
+    </section>
+    <div id="message" role="status" aria-live="polite"></div>
+  </main>
+  <script>
+    const form = document.getElementById('loginForm');
+    const message = document.getElementById('message');
+    const account = document.getElementById('account');
+    const accountInfo = document.getElementById('accountInfo');
+    const loginButton = document.getElementById('loginButton');
+
+    function showMessage(text, type = '') {
+      message.textContent = text;
+      message.className = type;
+    }
+
+    async function getToken() {
+      const response = await fetch('/api/security/csrf', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) throw new Error('ขอรหัสความปลอดภัยไม่สำเร็จ (' + response.status + ')');
+      const data = await response.json();
+      return data.requestToken;
+    }
+
+    async function showCurrentAccount() {
+      const response = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) {
+        account.style.display = 'none';
+        form.style.display = 'block';
+        return;
+      }
+      const data = await response.json();
+      accountInfo.textContent = 'บัญชี: ' + data.username + ' | สิทธิ์: ' + data.roles.join(', ');
+      account.style.display = 'block';
+      form.style.display = 'none';
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      loginButton.disabled = true;
+      showMessage('กำลังตรวจสอบบัญชี…');
+      try {
+        const token = await getToken();
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+          body: JSON.stringify({
+            username: document.getElementById('username').value,
+            password: document.getElementById('password').value
+          })
+        });
+        if (!response.ok) {
+          if (response.status === 401) throw new Error('ชื่อบัญชีหรือรหัสผ่านไม่ถูกต้อง หรือบัญชีถูกระงับชั่วคราว');
+          if (response.status === 429) throw new Error('ลองเข้าสู่ระบบหลายครั้งเกินไป กรุณารอสักครู่');
+          throw new Error('เข้าสู่ระบบไม่สำเร็จ (' + response.status + ')');
+        }
+        document.getElementById('password').value = '';
+        showMessage('เข้าสู่ระบบสำเร็จ', 'ok');
+        await showCurrentAccount();
+      } catch (error) {
+        showMessage(error.message || 'เกิดข้อผิดพลาด', 'error');
+      } finally {
+        loginButton.disabled = false;
+      }
+    });
+
+    document.getElementById('logoutButton').addEventListener('click', async () => {
+      try {
+        const token = await getToken();
+        const response = await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'X-CSRF-TOKEN': token }
+        });
+        if (!response.ok) throw new Error('ออกจากระบบไม่สำเร็จ (' + response.status + ')');
+        account.style.display = 'none';
+        form.style.display = 'block';
+        showMessage('ออกจากระบบแล้ว', 'ok');
+      } catch (error) {
+        showMessage(error.message || 'เกิดข้อผิดพลาด', 'error');
+      }
+    });
+
+    showCurrentAccount().catch(() => showMessage('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบว่าเปิด Longan Server อยู่', 'error'));
+  </script>
+</body>
+</html>
